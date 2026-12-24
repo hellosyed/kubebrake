@@ -19,9 +19,7 @@ deny
 You need [Go](https://go.dev/dl/) 1.26 or later, and Claude Code 2.1.295 or later. Older versions of Claude Code don't know `onFailure`, the setting that stops a command if the hook itself fails.
 
 ```bash
-git clone https://github.com/hellosyed/kubebrake
-cd kubebrake
-go install .
+go install github.com/hellosyed/kubebrake@v0.1.0
 "$(go env GOPATH)/bin/kubebrake" install
 ```
 
