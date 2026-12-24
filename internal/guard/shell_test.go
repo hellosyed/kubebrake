@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -84,7 +85,11 @@ func TestAgainstBash(t *testing.T) {
 				cmd := exec.CommandContext(ctx, bash, "--noprofile", "--norc", "-c", r.command)
 				cmd.Dir = dir
 				cmd.Env = []string{"HOME=" + dir, "PATH=" + bin, "FAKE_HOME=" + dir}
-				cmd.WaitDelay = time.Second
+				// Background jobs can outlive Bash. They hold the output open, so
+				// Run waits for them too.
+				var out bytes.Buffer
+				cmd.Stdout, cmd.Stderr = &out, &out
+				cmd.WaitDelay = 5 * time.Second
 				_ = cmd.Run() // many rows fail on purpose
 				if ctx.Err() != nil {
 					t.Fatalf("line %d: %s: took too long", r.line, r.command)
