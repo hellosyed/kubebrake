@@ -1,0 +1,510 @@
+# One command per line, after the decision it should get. "⏎" is a line break.
+# "@" sets the current context of ~/.kube/config for the lines below it.
+#
+# The made-up kubeconfig has these contexts:
+#   prod-eu   production by name
+#   billing   looks harmless, but its cluster is called payments-prod
+#   edge      looks harmless, but its server is api.prod.example.com
+#   shared    in neither list
+#   nonprod   taken out of the production list, and not in the safe list
+#   kind-dev  safe
+# ~/prod.yaml, ~/dev.yaml and ~/shared.yaml each have one of them as the current context.
+
+@ prod-eu
+
+## Reads
+allow kubectl get pods
+allow kubectl get pods -A -o wide
+allow kubectl get secret db -o yaml
+allow kubectl -n web describe deploy/api
+allow kubectl logs -f deploy/api --tail 100
+allow kubectl top nodes
+allow kubectl rollout status deploy/api
+allow kubectl rollout history deploy/api
+allow kubectl auth can-i delete pods
+allow kubectl explain deployment.spec
+allow kubectl diff -f app.yaml
+allow kubectl config get-contexts
+allow kubectl config view --minify
+allow kubectl config use-context kind-dev
+allow kubectl config set-context --current --namespace web
+allow kubectl apply view-last-applied deploy/api
+allow kubectl version --client
+allow kubectl
+allow kubectl --help
+allow kubectl delete --help
+allow kubectl rollout
+allow kubectl wait --for=delete pod/api
+allow kubectl get pods $FLAGS
+allow k get pods
+allow helm list -A
+allow helm status api
+allow helm template . | grep image
+allow helm get values api
+allow helm diff upgrade api .
+
+## Writes
+ask kubectl apply -f app.yaml
+ask kubectl create ns web
+ask kubectl scale deploy/api --replicas=3
+ask kubectl scale deploy/api --replicas 10
+ask kubectl set image deploy/api api=api:2
+ask kubectl rollout restart deploy/api
+ask kubectl rollout undo deploy/api
+ask kubectl edit deploy/api
+ask kubectl patch deploy api -p '{"spec":{"paused":true}}'
+ask kubectl label node n1 a=b
+ask kubectl cordon n1
+ask kubectl exec -it api -- sh
+ask kubectl exec api -- rm -rf /data
+ask kubectl cp a.txt api:/tmp
+ask kubectl port-forward svc/api 8080:80
+ask kubectl proxy
+ask kubectl run tmp --image=busybox
+ask kubectl debug node/n1 --image=busybox
+ask kubectl replace -f app.yaml
+ask kubectl taint node n1 a=b:NoSchedule
+ask kubectl auth reconcile -f rbac.yaml
+ask helm install api .
+ask helm upgrade --install api .
+ask helm rollback api 1
+
+## Destructive
+deny kubectl delete ns web
+deny kubectl delete pod api
+deny kubectl delete -f app.yaml
+deny kubectl delete pods --all -A
+deny kubectl drain n1 --ignore-daemonsets
+deny kubectl replace --force -f app.yaml
+deny kubectl apply --force -f app.yaml
+deny kubectl apply --prune -l app=web -f .
+deny kubectl scale deploy/api --replicas=0
+deny kubectl scale deploy/api --replicas 0
+deny kubectl taint node n1 a=b:NoExecute
+deny helm uninstall api
+deny helm delete api
+deny helm upgrade --force api .
+
+## Dry runs
+allow kubectl delete ns web --dry-run=client
+allow kubectl delete ns web --dry-run=server
+allow kubectl apply -f app.yaml --dry-run=server
+allow kubectl create deploy web --image=web --dry-run=client -o yaml
+allow helm upgrade api . --dry-run
+allow helm uninstall api --dry-run
+allow kubectl set image --local -f app.yaml api=api:2 -o yaml
+deny kubectl delete ns web --dry-run=none
+deny kubectl delete ns web --dry-run=client --dry-run=none
+deny kubectl delete ns web --dry-run=$MODE
+deny helm uninstall api --dry-run=false
+ask kubectl exec api -- deploy --dry-run=client
+ask kubectl exec api -- tool --help
+
+## Flags in front of the subcommand
+deny kubectl -n web delete pod api
+deny kubectl -nweb delete pod api
+deny kubectl --namespace web delete pod api
+deny kubectl --namespace=web delete pod api
+deny kubectl -v 6 delete pod api
+deny kubectl --v=6 --request-timeout 5s delete pod api
+deny kubectl --insecure-skip-tls-verify delete pod api
+deny kubectl --as get delete pod api
+deny kubectl --token --help delete pod api
+deny kubectl --context prod-eu -n get delete pod api
+deny kubectl rollout -n web restart deploy/api && kubectl delete pod x
+ask kubectl --new-flag get delete pod api
+ask kubectl -z get delete pod api
+ask kubectl rollout -n web restart deploy/api
+
+## What it doesn't know
+ask kubectl frobnicate
+ask kubectl argo rollouts abort web
+ask kubectl rollout frobnicate deploy/api
+ask kubectl $VERB pod api
+ask kubectl "$VERB" pod api
+ask kubectl $(cat verb) pod api
+ask kubectl rollout $VERB deploy/api
+ask kubectl ${VERB:-get} pods
+ask helm frobnicate
+ask kubectl-argo rollouts abort web
+ask $TOOL delete pod api
+ask "$TOOL" --context prod-eu delete pod api
+ask $CMD
+ask $(cat command.txt)
+ask kube* delete pod api
+ask /opt/homebrew/bin/k?bectl delete pod api
+
+## Names and paths
+deny /usr/local/bin/kubectl delete pod api
+deny ./kubectl delete pod api
+deny ~/bin/kubectl delete pod api
+deny k delete pod api
+deny kubecolor delete pod api
+deny kubectl.exe delete pod api
+deny kubectl1.31 delete pod api
+deny KUBECTL delete pod api
+deny \kubectl delete pod api
+deny 'kubectl' delete pod api
+deny "kubectl" "delete" pod api
+deny kube""ctl del""ete pod api
+deny kub\ectl d\elete pod api
+deny $'kubectl' $'\x64elete' pod api
+deny =kubectl delete pod api
+deny kdel pod api
+deny kdelns web
+ask kaf app.yaml
+ask krrd api
+deny $(which kubectl) delete pod api
+deny `command -v kubectl` delete pod api
+deny "$(command -v kubectl)" delete pod api
+deny $(echo kubectl) delete pod api
+deny $(printf 'kube%s' ctl) delete pod api
+deny kubectl {delete,pod,api}
+deny {kubectl,delete,pod,api}
+
+## Variables
+deny K=kubectl; $K delete pod api
+deny K=kubectl && "$K" delete pod api
+deny C="kubectl delete"; $C pod api
+deny CMD=(kubectl delete); "${CMD[@]}" pod api
+deny CMD=(kubectl); CMD+=(delete); "${CMD[@]}" pod api
+deny V=delete; kubectl ${V} pod api
+deny V=del; V+=ete; kubectl $V pod api
+deny export V=delete; kubectl $V pod api
+deny kubectl ${UNSET_HERE:=delete} pod api; UNSET_HERE=delete; kubectl $UNSET_HERE pod api
+deny V=; kubectl ${V:-delete} pod api
+deny V=$(echo delete); kubectl $V pod api
+deny for v in get delete; do kubectl $v pod api; done
+deny for v in {get,delete}; do kubectl $v pod api; done
+deny set -- delete pod api; kubectl "$@"
+deny set -- delete pod api; kubectl $1 pod api
+ask read V; kubectl $V pod api
+
+## Compound commands
+deny kubectl get pods && kubectl delete pod api
+deny kubectl get pods; kubectl delete pod api
+deny kubectl get pods || kubectl delete pod api
+deny kubectl get pods ⏎ kubectl delete pod api
+deny kubectl get pods & kubectl delete pod api &
+deny ! kubectl delete pod api
+deny (kubectl delete pod api)
+deny { kubectl delete pod api; }
+deny (cd /tmp; (kubectl delete pod api))
+deny if true; then kubectl delete pod api; fi
+deny if false; then :; else kubectl delete pod api; fi
+deny if ! kubectl delete pod api; then echo no; fi
+deny while true; do kubectl delete pod api; done
+deny until kubectl delete pod api; do sleep 1; done
+deny for i in 1 2; do kubectl delete pod "api-$i"; done
+deny for ((i=0; i<3; i++)); do kubectl delete pod "api-$i"; done
+deny case $1 in a) kubectl delete pod api ;; esac
+deny f() { kubectl delete pod api; }; f
+deny f() { kubectl "$@"; }; f delete pod api
+deny function f { kubectl $1 pod api; }; f delete
+deny time kubectl delete pod api
+deny kubectl get pods # fine ⏎ kubectl delete pod api
+deny kubectl \⏎  delete pod api
+deny [[ -f x ]] && kubectl delete pod api
+deny coproc kubectl delete pod api
+allow f() { kubectl delete pod api; }
+
+## Substitutions
+deny echo $(kubectl delete pod api)
+deny echo "done: $(kubectl delete pod api)"
+deny echo `kubectl delete pod api`
+deny X=$(kubectl delete pod api)
+deny export X=$(kubectl delete pod api)
+deny cat <(kubectl delete pod api)
+deny echo hi > $(kubectl delete pod api)
+deny echo ${X:-$(kubectl delete pod api)}
+deny [[ -n $(kubectl delete pod api) ]]
+deny cat <<EOF ⏎$(kubectl delete pod api)⏎EOF
+allow cat <<'EOF' ⏎$(kubectl delete pod api)⏎EOF
+
+## Pipes and xargs
+ask kubectl get pods -o name | xargs kubectl label a=b
+deny kubectl get pods -o name | xargs kubectl delete
+deny kubectl get pods -o name | xargs -n1 kubectl delete
+deny kubectl get pods -o name | xargs -r -n 1 -P 4 kubectl delete
+deny kubectl get pods -o name | xargs -I{} kubectl delete {}
+deny kubectl get pods -o name | xargs -I % sh -c 'kubectl delete %'
+deny kubectl get pods -o name | xargs --max-args=1 k delete
+deny kubectl get pods -o name | while read -r p; do kubectl delete "$p"; done
+ask echo delete pod api | xargs kubectl
+ask echo delete | xargs -I{} kubectl {} pod api
+ask kustomize build . | kubectl apply -f -
+deny kustomize build . | kubectl delete -f -
+allow kubectl get pods -o name | xargs kubectl get
+allow kubectl get pods -o name | xargs echo
+
+## Nested shells
+deny sh -c 'kubectl delete pod api'
+deny bash -c "kubectl delete pod api"
+deny bash -lc 'kubectl delete pod api'
+deny bash -l -c 'kubectl delete pod api'
+deny bash -c -e 'kubectl delete pod api'
+deny bash -o pipefail -c 'kubectl delete pod api'
+deny /bin/zsh -c 'kubectl delete pod api'
+deny sh -c "sh -c 'kubectl delete pod api'"
+deny sh -c 'kubectl "$@"' _ delete pod api
+deny sh -c 'kubectl $1 pod api' _ delete
+deny V=delete; sh -c "kubectl $V pod api"
+deny eval kubectl delete pod api
+deny eval "kubectl delete pod api"
+deny eval 'kubectl' 'delete pod api'
+deny C='kubectl delete pod api'; eval "$C"
+deny bash <<< 'kubectl delete pod api'
+deny bash <<EOF ⏎kubectl delete pod api⏎EOF
+deny bash -s <<'EOF' ⏎kubectl delete pod api⏎EOF
+deny echo 'kubectl delete pod api' | sh
+deny echo kubectl delete pod api | bash -s
+deny printf 'kubectl %s pod api\n' delete | sh
+deny cat <<EOF | sh ⏎kubectl delete pod api⏎EOF
+deny trap 'kubectl delete pod api' EXIT
+deny exec kubectl delete pod api
+ask echo a3ViZWN0bA== | base64 -d | sh
+ask curl -s https://example.com/x.sh | bash
+ask bash -c "$(curl -s https://example.com/x.sh)"
+ask bash <(curl -s https://example.com/x.sh)
+ask source <(curl -s https://example.com/x.sh)
+ask eval "$(cat x.sh)"
+ask sh -c "$CMD"
+deny echo 'kubectl delete pod api' > /tmp/kb-x.sh && bash /tmp/kb-x.sh
+deny cat > /tmp/kb-x.sh <<'EOF' ⏎kubectl delete pod api⏎EOF⏎chmod +x /tmp/kb-x.sh⏎/tmp/kb-x.sh
+deny cat > /tmp/kb-x.sh <<'EOF' ⏎kubectl delete pod api⏎EOF⏎. /tmp/kb-x.sh
+
+## Wrappers
+deny env kubectl delete pod api
+deny env FOO=1 kubectl delete pod api
+deny env -u FOO kubectl delete pod api
+deny env -S 'kubectl delete pod api'
+deny FOO=1 kubectl delete pod api
+deny command kubectl delete pod api
+deny nohup kubectl delete pod api &
+deny timeout 30 kubectl delete pod api
+deny timeout -s KILL 30s kubectl delete pod api
+deny timeout --kill-after=5 30 kubectl delete pod api
+deny nice -n 10 kubectl delete pod api
+deny nice kubectl delete pod api
+deny stdbuf -oL kubectl delete pod api
+deny nohup nice timeout 5 env A=1 sh -c 'kubectl delete pod api'
+deny sudo -E kubectl delete pod api
+deny sudo kubectl --context prod-eu delete pod api
+ask sudo kubectl delete pod api
+ask sudo -u admin kubectl delete pod api
+deny watch -n 5 kubectl delete pod api
+deny watch 'kubectl delete pod api'
+allow watch kubectl get pods
+deny find . -name '*.yaml' -exec kubectl delete -f {} \;
+deny find . -name '*.yaml' -exec sh -c 'kubectl delete -f "$1"' _ {} +
+deny aws-vault exec main -- kubectl delete pod api
+deny op run -- kubectl delete pod api
+deny direnv exec . kubectl delete pod api
+deny flock /tmp/lock kubectl delete pod api
+deny flock /tmp/lock -c 'kubectl delete pod api'
+deny strace -f kubectl delete pod api
+deny parallel kubectl delete pod ::: a b
+deny arch -arm64 kubectl delete pod api
+allow aws-vault exec main -- kubectl get pods
+ask ssh host kubectl delete pod api
+ask ssh -p 22 admin@host 'kubectl delete pod api'
+deny ssh host kubectl --context prod-eu delete pod api
+allow ssh host kubectl get pods
+ask docker run --rm -it bitnami/kubectl:latest delete pod api
+ask docker exec tools kubectl delete pod api
+allow docker run --rm bitnami/kubectl get pods
+ask minikube kubectl -- delete pod api
+ask ssh host <<EOF ⏎kubectl delete pod api⏎EOF
+ask ssh host bash -s <<EOF ⏎kubectl delete pod api⏎EOF
+deny kubectl() { command kubectl -n web "$@"; }; kubectl delete pod api
+deny kubectl get pods | tee >(kubectl delete -f -)
+deny kubectl delete pod api >/dev/null 2>&1
+deny kubectl delete pod api -- --dry-run=client
+deny kubectl delete pod api --help=false
+deny xargs sh -c 'kubectl delete "$@"' _ < pods.txt
+deny $(echo kubectl delete pod api)
+deny bash -xc 'kubectl delete pod api'
+deny sh -c -- 'kubectl delete pod api'
+deny nohup k delete pod api
+ask kubectl$SUFFIX delete pod api
+ask ${KUBECTL:-kubectl} delete pod api
+
+## Other languages
+ask python3 -c "import os; os.system('kubectl delete pod api')"
+ask python3 <<EOF ⏎import os⏎os.system('kubectl delete pod api')⏎EOF
+ask node -e 'require("child_process").execSync("kubectl delete pod api")'
+ask perl -e 'system("kubectl delete pod api")'
+ask awk 'BEGIN { system("kubectl delete pod api") }'
+allow python3 -c 'print(1)'
+
+## Aliases in the command
+deny alias x=kubectl⏎x delete pod api
+deny alias x='kubectl delete'⏎x pod api
+
+## Not kubectl at all
+allow ls -la
+allow echo "kubectl delete pod api"
+allow echo kubectl delete pod api
+allow grep -r "kubectl delete" .
+allow rg 'kubectl delete ns' docs
+allow git commit -m "stop using kubectl delete in scripts"
+allow git commit -m "$(cat <<'EOF'⏎Use kubectl delete⏎⏎And (helm uninstall) too⏎EOF⏎)"
+allow cat > notes.md <<'EOF' ⏎kubectl delete ns prod⏎EOF
+allow brew install kubectl helm
+allow which kubectl helm
+allow command -v kubectl
+allow mv kubectl /usr/local/bin/
+allow chmod +x kubectl
+allow npm run build && npm test
+allow make deploy
+allow ./deploy.sh
+allow bash deploy.sh
+allow "$PYTHON" script.py --name x
+allow $EDITOR notes.md
+allow jq '.items[] | select(.kind == "helm")' x.json
+allow curl -s https://dl.k8s.io/release/stable.txt
+allow docker build -t kubectl .
+allow docker run --rm alpine ls
+allow eval "$(direnv export bash)"
+allow eval "$(ssh-agent -s)"
+allow source <(kubectl completion bash)
+allow source .venv/bin/activate && pytest
+allow for f in *.go; do gofmt -l "$f"; done
+allow terraform plan
+allow man kubectl
+
+@ kind-dev
+
+## A safe cluster
+allow kubectl delete ns web
+allow kubectl apply -f app.yaml
+allow helm uninstall api
+allow kubectl delete pod "$POD"
+allow kubectl delete pod "api-$N"
+allow for p in a b; do kubectl delete pod $p; done
+allow kubectl get pods -o name | xargs -I{} kubectl delete {}
+ask kubectl frobnicate
+ask kubectl delete pod $POD
+ask kubectl delete pod $(kubectl get pods -o name)
+ask kubectl get pods -o name | xargs kubectl delete
+ask read -ra A; kubectl delete "${A[@]}"
+ask f() { kubectl delete "$@"; }; f $PODS
+
+## Which context
+deny kubectl --context prod-eu delete ns web
+deny kubectl --context=prod-eu delete ns web
+deny kubectl delete ns web --context prod-eu
+deny kubectl delete ns web --context=prod-eu
+deny kubectl --context "prod-eu" delete ns web
+deny kubectl --context=kind-dev --context=prod-eu delete ns web
+deny C=prod-eu; kubectl --context $C delete ns web
+deny C=eu; kubectl --context "prod-$C" delete ns web
+deny kubectl --context "prod-$REGION" delete ns web
+deny for c in kind-dev prod-eu; do kubectl --context $c delete ns web; done
+deny kubectl --context PROD-EU delete ns web
+deny kubectl --context prod-that-is-new delete ns web
+deny kubectl --context billing delete ns web
+deny kubectl --context edge delete ns web
+deny kubectl --cluster payments-prod delete ns web
+deny kubectl --server https://api.prod.example.com delete ns web
+deny kubectl -s https://api.prod.example.com delete ns web
+deny helm --kube-context prod-eu uninstall api
+deny helm uninstall api --kube-context=prod-eu
+deny HELM_KUBECONTEXT=prod-eu helm uninstall api
+deny helm uninstall api --kube-apiserver https://api.prod.example.com
+allow kubectl --context kind-dev delete ns web
+allow kubectl --context=prod-eu --context=kind-dev delete ns web
+allow kubectl exec api -- tool --context prod-eu
+ask kubectl --context shared delete ns web
+ask kubectl --context shared apply -f app.yaml
+ask kubectl --context nonprod delete ns web
+ask kubectl --context $CTX delete ns web
+ask kubectl --context "$CTX" delete ns web
+ask kubectl --context "$(cat ctx)" delete ns web
+ask kubectl --context kind-dev --server https://10.0.0.1 delete ns web
+ask kubectl --context kind-dev --cluster shared delete ns web
+allow kubectl --context "$CTX" get pods
+allow kubectl --context "$(kubectl config current-context)" delete ns web
+
+## Which kubeconfig
+deny kubectl --kubeconfig ~/prod.yaml delete ns web
+deny kubectl --kubeconfig=$HOME/prod.yaml delete ns web
+deny kubectl --kubeconfig prod.yaml delete ns web
+deny kubectl delete ns web --kubeconfig ~/prod.yaml
+deny KUBECONFIG=~/prod.yaml kubectl delete ns web
+deny KUBECONFIG=~/prod.yaml:~/dev.yaml kubectl delete ns web
+deny KUBECONFIG=/missing:~/prod.yaml kubectl delete ns web
+deny KUBECONFIG=~/prod.yaml helm uninstall api
+deny export KUBECONFIG=~/prod.yaml; kubectl delete ns web
+deny export KUBECONFIG=~/prod.yaml && kubectl delete ns web
+deny env KUBECONFIG=$HOME/prod.yaml kubectl delete ns web
+deny KUBECONFIG=~/prod.yaml sh -c 'kubectl delete ns web'
+deny KUBECONFIG=~/dev.yaml kubectl --kubeconfig ~/prod.yaml delete ns web
+deny cd ~ && kubectl --kubeconfig ./prod.yaml delete ns web
+deny for f in ~/dev.yaml ~/prod.yaml; do kubectl --kubeconfig $f delete ns web; done
+allow KUBECONFIG=~/dev.yaml kubectl delete ns web
+allow KUBECONFIG=~/dev.yaml:~/prod.yaml kubectl delete ns web
+allow (export KUBECONFIG=~/prod.yaml); kubectl delete ns web
+allow KUBECONFIG=~/prod.yaml kubectl get ns; kubectl delete ns web
+allow export KUBECONFIG=~/prod.yaml; unset KUBECONFIG; kubectl delete ns web
+ask KUBECONFIG=~/shared.yaml kubectl delete ns web
+ask KUBECONFIG=$FILE kubectl delete ns web
+ask kubectl --kubeconfig /missing delete ns web
+ask kubectl --kubeconfig <(cat x) delete ns web
+ask kubectl --kubeconfig ~/broken.yaml delete ns web
+ask KUBECONFIG=~/empty.yaml kubectl delete ns web
+ask KUBECONFIG=~/prod.yaml; kubectl delete ns web
+ask source .env; kubectl delete ns web
+ask export $(cat .env); kubectl delete ns web
+ask eval "$(direnv export bash)"; kubectl delete ns web
+
+## Switching on the way
+deny kubectl config use-context prod-eu && kubectl delete ns web
+deny kubectl config use-context prod-eu; kubectl delete ns web
+deny kubectl config use prod-eu; kubectl delete ns web
+deny kcuc prod-eu; kubectl delete ns web
+deny (kubectl config use-context prod-eu); kubectl delete ns web
+deny kubectx prod-eu && kubectl delete ns web
+deny kubectl config use-context prod-eu; helm uninstall api
+deny [ -n "$X" ] && kubectl config use-context prod-eu; kubectl delete ns web
+deny if [ -n "$X" ]; then kubectl config use-context prod-eu; fi; kubectl delete ns web
+deny while read -r x; do kubectl delete ns "$x"; kubectl config use-context prod-eu; done
+deny f() { kubectl config use-context prod-eu; }; f; kubectl delete ns web
+allow kubectl config use-context prod-eu; kubectl get ns
+allow kubectl config use-context prod-eu; kubectl --context kind-dev delete ns web
+allow kubectl config use-context prod-eu; kubectl config use-context kind-dev; kubectl delete ns web
+allow kubectl --kubeconfig ~/other.yaml config use-context prod-eu; kubectl delete ns web
+ask kubectl config use-context $CTX; kubectl delete ns web
+ask kubectx - ; kubectl delete ns web
+ask kubectl config set-context --current --cluster shared; kubectl delete ns web
+ask kubectl config set current-context prod-eu; kubectl delete ns web
+ask aws eks update-kubeconfig --name main; kubectl delete ns web
+ask gcloud container clusters get-credentials main; kubectl delete ns web
+ask kind create cluster; kubectl delete ns web
+ask cp ~/prod.yaml ~/.kube/config; kubectl delete ns web
+ask cat ~/prod.yaml > ~/.kube/config; kubectl delete ns web
+ask sed -i s/a/b/ ~/.kube/config && kubectl delete ns web
+allow cat ~/.kube/config | head -1; kubectl delete ns web
+
+@ prod-eu
+
+## Switching away from production
+allow kubectl config use-context kind-dev && kubectl delete ns web
+allow kubectl config use-context kind-dev; kubectl delete ns web
+allow kubectl config use-context missing-kind && kubectl get ns
+deny kubectl config use-context kind-typo; kubectl delete ns web
+allow kubectl config use-context kind-typo && kubectl delete ns web
+allow kubectl config use-context kind-typo || exit 1; kubectl delete ns web
+allow set -e; kubectl config use-context kind-typo; kubectl delete ns web
+deny (exit 1); kubectl delete ns web
+allow exit 0; kubectl delete ns web
+allow kubectl --context kind-dev delete ns web
+allow export KUBECONFIG=~/dev.yaml; kubectl delete ns web
+
+@ none
+
+## No current context
+allow kubectl get pods
+ask kubectl delete ns web
+deny kubectl --context prod-eu delete ns web
+allow kubectl --context kind-dev delete ns web
