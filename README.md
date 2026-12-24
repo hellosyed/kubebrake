@@ -191,7 +191,15 @@ make fuzz   # random input for 20 seconds
 
 Two tests run the decisions table in a real Bash and a real zsh, with a fake `kubectl` and `helm` that write down how they were called, once with every call working and once with every call failing. They then check that the hook didn't miss a call. The tests use made-up kubeconfig files in a temporary home folder, and never read yours.
 
-The tests call the hook with input in [the documented format](https://code.claude.com/docs/en/hooks#pretooluse-input), and install and remove it in a temporary home folder. It has not been tried in a live Claude Code session yet, and what its "ask" does in `bypassPermissions` mode is not tested. On a laptop, a call takes about 6 ms.
+The tests call the hook with input in [the documented format](https://code.claude.com/docs/en/hooks#pretooluse-input), and install and remove it in a temporary home folder. On a laptop, a call takes about 6 ms.
+
+The hook was also tried by hand in Claude Code 2.1.355 on macOS, in `claude -p` runs with a fake `kubectl`. A local script stood in for the model and asked for the commands, so this shows what Claude Code does with the hook, and not how Claude reacts to it:
+
+- A read ran, a destructive command was blocked, and "ask" was denied because nobody could answer.
+- In `bypassPermissions` mode, "deny" and "ask" both stopped the command too.
+- With the hook's program missing, the command was blocked.
+
+The permission prompt of an interactive session has not been tried.
 
 ## License
 
