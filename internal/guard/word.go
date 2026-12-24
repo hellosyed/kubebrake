@@ -289,7 +289,7 @@ const (
 	eachElement
 )
 
-// lookup finds a plain parameter such as $x, $1, $@ or ${a[0]}.
+// lookup finds a plain parameter such as $x, $1, $@ or ${a[@]}.
 func lookup(w *world, p *syntax.ParamExp) (vals []string, list listKind, known bool) {
 	if p.Param == nil {
 		return nil, scalar, false
@@ -335,11 +335,8 @@ func lookup(w *world, p *syntax.ParamExp) (vals []string, list listKind, known b
 	case index == "*":
 		return v.vals, joined, true
 	case index != "":
-		n, err := strconv.Atoi(index)
-		if err != nil || n < 0 || n >= len(v.vals) {
-			return nil, scalar, false
-		}
-		return v.vals[n : n+1], scalar, true
+		// Bash counts from 0, and zsh from 1.
+		return nil, scalar, false
 	case v.array:
 		// Bash takes the first element here, and zsh takes them all.
 		return v.vals, eachElement, true

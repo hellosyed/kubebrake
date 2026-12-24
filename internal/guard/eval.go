@@ -35,6 +35,9 @@ func (e *eval) stmts(list []*syntax.Stmt, ws []*world, in stdin) outcome {
 		// After "set -e", a command that fails ends the script.
 		ws = next.ok
 		for _, w := range next.fail {
+			if w.unlikely {
+				continue
+			}
 			if w.errexit {
 				out.fail = merge(out.fail, []*world{w})
 			} else {
@@ -52,7 +55,11 @@ func (e *eval) stmt(s *syntax.Stmt, ws []*world, in stdin) outcome {
 	var out outcome
 	for _, w := range ws {
 		e.step()
-		if w.done {
+		if w.unlikely {
+			w = w.clone()
+			w.unlikely = false
+		}
+		if w.done || w.jump != noJump {
 			out.add(either(w))
 			continue
 		}
@@ -183,17 +190,18 @@ func (e *eval) command(cmd syntax.Command, w *world, in stdin) outcome {
 		return e.ifClause(c, w, in)
 	case *syntax.WhileClause:
 		out := outcome{}
-		ws := []*world{w}
+		ws := enterLoop([]*world{w})
 		for range 2 {
 			cond := e.stmts(c.Cond, ws, in)
 			if c.Until {
 				cond.ok, cond.fail = cond.fail, cond.ok
 			}
 			out.ok = merge(out.ok, cond.fail)
-			ws = e.stmts(c.Do, cond.ok, in).all()
+			body := e.stmts(c.Do, cond.ok, in)
+			out.add(body)
+			ws = nextRound(body.all())
 		}
-		out.ok = merge(out.ok, ws)
-		return out
+		return out.each(leaveLoop)
 	case *syntax.ForClause:
 		return e.forClause(c, w, in)
 	case *syntax.CaseClause:
@@ -231,6 +239,47 @@ func (e *eval) command(cmd syntax.Command, w *world, in stdin) outcome {
 	return out
 }
 
+func enterLoop(ws []*world) []*world {
+	out := make([]*world, 0, len(ws))
+	for _, w := range ws {
+		w = w.clone()
+		w.loops++
+		out = append(out, w)
+	}
+	return out
+}
+
+// nextRound returns the worlds in which a loop goes on.
+func nextRound(ws []*world) []*world {
+	var out []*world
+	for _, w := range ws {
+		if w.jump == breaks {
+			continue
+		}
+		w = w.clone()
+		w.jump = noJump
+		out = append(out, w)
+	}
+	return out
+}
+
+func broken(ws []*world) []*world {
+	var out []*world
+	for _, w := range ws {
+		if w.jump == breaks {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func leaveLoop(w *world) *world {
+	w = w.clone()
+	w.jump = noJump
+	w.loops--
+	return w
+}
+
 func (e *eval) subshell(stmts []*syntax.Stmt, w *world, in stdin) outcome {
 	return e.stmts(stmts, []*world{w}, in).each(w.after)
 }
@@ -254,7 +303,11 @@ func (e *eval) binary(c *syntax.BinaryCmd, w *world, in stdin) outcome {
 	// Both sides run at the same time, so the right side can see the kubeconfig
 	// from before or after the left side.
 	ws := merge([]*world{w}, e.subshell([]*syntax.Stmt{c.X}, w, in).all())
-	return e.stmt(c.Y, ws, piped).each(w.after)
+	y := e.stmt(c.Y, ws, piped)
+	// Zsh runs the last command of a pipe in the shell itself, and Bash doesn't.
+	out := y.each(w.after)
+	out.add(y)
+	return out
 }
 
 func (e *eval) ifClause(c *syntax.IfClause, w *world, in stdin) outcome {
@@ -280,11 +333,11 @@ func (e *eval) forClause(c *syntax.ForClause, w *world, in stdin) outcome {
 	w = e.substitutions(w, c.Loop)
 	iter, ok := c.Loop.(*syntax.WordIter)
 	if !ok {
-		out := works(w)
+		out := outcome{ok: enterLoop([]*world{w})}
 		for range 2 {
-			out.add(e.stmts(c.Do, out.all(), in))
+			out.add(e.stmts(c.Do, nextRound(out.all()), in))
 		}
-		return out
+		return out.each(leaveLoop)
 	}
 	items := []kube.Arg{}
 	switch {
@@ -306,14 +359,15 @@ func (e *eval) forClause(c *syntax.ForClause, w *world, in stdin) outcome {
 		items = slices.DeleteFunc(items, func(a kube.Arg) bool { return !a.Known })
 		items = append(items[:min(len(items), 30)], kube.Arg{})
 	}
-	out := works(w)
+	out := outcome{ok: enterLoop([]*world{w})}
+	var left outcome // the worlds after a break
 	for _, item := range items {
 		v := variable{}
 		if item.Known {
 			v = variable{vals: []string{item.Text}, known: true}
 		}
 		var ws []*world
-		for _, w := range out.all() {
+		for _, w := range nextRound(out.all()) {
 			ws = append(ws, w.assign(iter.Name.Value, v))
 		}
 		next := e.stmts(c.Do, ws, in)
@@ -322,8 +376,10 @@ func (e *eval) forClause(c *syntax.ForClause, w *world, in stdin) outcome {
 		} else {
 			out = next
 		}
+		left.add(outcome{ok: broken(next.ok), fail: broken(next.fail)})
 	}
-	return out
+	out.add(left)
+	return out.each(leaveLoop)
 }
 
 func (e *eval) declare(c *syntax.DeclClause, w *world) outcome {
@@ -396,12 +452,26 @@ func (e *eval) assign(w *world, a *syntax.Assign) *world {
 	return w.assign(name, variable{vals: []string{text.Text}, known: true})
 }
 
+func runsCommand(node syntax.Node) bool {
+	found := false
+	syntax.Walk(node, func(n syntax.Node) bool {
+		if _, ok := n.(*syntax.CmdSubst); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 // simple follows a command with its arguments, or a line of assignments.
 func (e *eval) simple(c *syntax.CallExpr, w *world, in stdin) outcome {
 	w = e.substitutions(w, c)
 	if len(c.Args) == 0 {
 		for _, a := range c.Assigns {
 			w = e.assign(w, a)
+		}
+		if runsCommand(c) {
+			return either(w) // X=$(false) fails
 		}
 		return works(w)
 	}

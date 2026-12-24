@@ -173,20 +173,15 @@ func (e *eval) kubectl(w *world, args []kube.Arg) outcome {
 	case c.UseContext != nil && (!c.UseContext.Known || files == nil):
 		return either(w.onDisk(func(d *disk) { d.lost = true }))
 	case c.UseContext != nil:
-		return e.useContext(w, key, files, c.UseContext.Text)
+		return useContext(w, key, c.UseContext.Text)
 	}
 	return either(w)
 }
 
-func (e *eval) useContext(w *world, key string, files []string, name string) outcome {
+func useContext(w *world, key, name string) outcome {
 	next := w.onDisk(func(d *disk) { d.currentKey, d.current, d.lost = key, name, false })
-	if k, err := e.read(w, files); err == nil {
-		if _, ok := k.Contexts[name]; ok {
-			return works(next)
-		}
-	}
-	// The context isn't there, so the switch is likely to fail. The next
-	// command may run anyway, with the old context.
+	// The switch can fail, for example with a read-only kubeconfig. After a ";",
+	// the next command then runs with the old context.
 	return outcome{ok: []*world{next}, fail: []*world{w}}
 }
 

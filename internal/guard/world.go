@@ -32,8 +32,22 @@ type world struct {
 	cwd         string // empty if it isn't known
 	errexit     bool
 	done        bool // after exit or return
-	disk        disk
+	jump        jump // after break or continue
+	loops       int  // how many loops the shell is in
+	// unlikely marks the world after a failure that isn't expected, such as a
+	// cd to a directory that exists. It counts for "||" and "else", but not for
+	// the next command after a ";".
+	unlikely bool
+	disk     disk
 }
+
+type jump int
+
+const (
+	noJump jump = iota
+	breaks
+	continues
+)
 
 // disk is what commands leave behind on disk. Unlike the rest of the world, it
 // outlives a subshell.
@@ -130,7 +144,7 @@ func (w *world) key() string {
 			fmt.Fprintf(&b, "%s>%s\x00", name, *text)
 		}
 	}
-	fmt.Fprintf(&b, "%q %v %q %v %v %q %q %v %v", w.params, w.paramsKnown, w.cwd, w.errexit, w.done,
+	fmt.Fprintf(&b, "%q %v %q %v %v %v %v %v %q %q %v %v", w.params, w.paramsKnown, w.cwd, w.errexit, w.done, w.jump, w.loops, w.unlikely,
 		w.disk.currentKey, w.disk.current, w.disk.lost, w.disk.remote)
 	return b.String()
 }
@@ -141,6 +155,14 @@ type outcome struct{ ok, fail []*world }
 func either(w *world) outcome { return outcome{ok: []*world{w}, fail: []*world{w}} }
 func works(w *world) outcome  { return outcome{ok: []*world{w}} }
 func fails(w *world) outcome  { return outcome{fail: []*world{w}} }
+
+// expected is for a command that should work: next is the world after it, and w
+// the one before.
+func expected(next, w *world) outcome {
+	failed := w.clone()
+	failed.unlikely = true
+	return outcome{ok: []*world{next}, fail: []*world{failed}}
+}
 
 func (o outcome) all() []*world { return merge(o.ok, o.fail) }
 

@@ -472,7 +472,8 @@ deny while read -r x; do kubectl delete ns "$x"; kubectl config use-context prod
 deny f() { kubectl config use-context prod-eu; }; f; kubectl delete ns web
 allow kubectl config use-context prod-eu; kubectl get ns
 allow kubectl config use-context prod-eu; kubectl --context kind-dev delete ns web
-allow kubectl config use-context prod-eu; kubectl config use-context kind-dev; kubectl delete ns web
+deny kubectl config use-context prod-eu; kubectl config use-context kind-dev; kubectl delete ns web
+allow kubectl config use-context prod-eu; kubectl config use-context kind-dev && kubectl delete ns web
 allow kubectl --kubeconfig ~/other.yaml config use-context prod-eu; kubectl delete ns web
 ask kubectl config use-context $CTX; kubectl delete ns web
 ask kubectx - ; kubectl delete ns web
@@ -490,7 +491,8 @@ allow cat ~/.kube/config | head -1; kubectl delete ns web
 
 ## Switching away from production
 allow kubectl config use-context kind-dev && kubectl delete ns web
-allow kubectl config use-context kind-dev; kubectl delete ns web
+deny kubectl config use-context kind-dev; kubectl delete ns web
+allow kubectl config use-context kind-dev && kubectl delete ns web
 allow kubectl config use-context missing-kind && kubectl get ns
 deny kubectl config use-context kind-typo; kubectl delete ns web
 allow kubectl config use-context kind-typo && kubectl delete ns web
@@ -500,6 +502,74 @@ deny (exit 1); kubectl delete ns web
 allow exit 0; kubectl delete ns web
 allow kubectl --context kind-dev delete ns web
 allow export KUBECONFIG=~/dev.yaml; kubectl delete ns web
+
+## Commands that fail, and loops that end early
+
+@ kind-dev
+
+ask kubie exec prod-eu default kubectl delete ns web
+deny aws-vault exec x -- kubectl config use-context prod-eu; kubectl delete ns web
+ask aws-vault exec x -- aws eks update-kubeconfig --name main; kubectl delete ns web
+deny sudo -E kubectl config use-context prod-eu; kubectl delete ns web
+deny for c in prod-eu kind-dev; do kubectl config use-context $c && break; done; kubectl delete ns web
+ask A=(prod-eu kind-dev); kubectl --context ${A[1]} delete ns web
+deny CTX=kind-dev; echo x | CTX=prod-eu; kubectl --context $CTX delete ns web
+
+@ prod-eu
+
+deny if ! OUT=$(helm status api 2>&1); then helm uninstall api; fi
+deny NS=$(cat ns.txt) || kubectl delete ns web
+deny until P=$(cat p.txt); do kubectl delete pod api; done
+deny while [ -f x ]; do false; done || kubectl delete ns web
+deny kubectl config use-context kind-dev || kubectl delete ns web
+deny cd /tmp || kubectl delete ns web
+ask vcluster connect dev -- kubectl delete ns web
+ask aws-vault exec x -- kubectl argo rollouts abort web
+ask aws-vault exec x kubectl argo rollouts abort web
+deny nix-shell --run 'kubectl delete ns web'
+deny tmux new -d 'cd app && kubectl delete ns web'
+deny kubectl config use-context kind-dev || true; kubectl delete ns web
+deny while kubectl config use-context kind-dev; do break; done; while true; do kubectl delete ns web; done; kubectl --context prod-eu delete ns x
+deny while true; do break; done; kubectl delete ns web
+deny for i in 1 2; do continue; kubectl get pods; done; kubectl delete ns web
+deny break; kubectl delete ns web
+deny f() { return 1; }; f || kubectl delete ns web
+deny case x in y) ;; esac; kubectl delete ns web
+allow for i in 1 2; do continue; kubectl delete ns web; done
+allow cd /tmp; kubectl get pods
+allow kubectl config use-context kind-dev || exit 1; kubectl delete ns web
+allow slack-send "we should stop using kubectl delete"
+allow vcluster connect dev -- kubectl get pods
+
+## Everyday scripts
+deny { kubectl delete ns web; } 2>&1 | tee log
+deny kubectl delete ns web | tee log
+deny (set -x; kubectl delete ns web)
+deny set -euo pipefail; kubectl delete ns web
+deny set -o pipefail ⏎ kubectl delete ns web
+deny exec 3>&1; kubectl delete ns web
+deny K="kubectl --context prod-eu"; $K delete ns web
+deny time (kubectl delete ns web)
+deny if [[ $(kubectl get ns) ]]; then kubectl delete ns web; fi
+deny if kubectl get ns web >/dev/null 2>&1; then :; else kubectl delete ns web; fi
+deny trap - EXIT; kubectl delete ns web
+deny printf '%s\n' a b | xargs -P2 -I{} bash -c 'kubectl delete pod {}'
+deny echo y | kubectl delete ns web
+deny ((x++)); kubectl delete ns web
+deny let x=1; kubectl delete ns web
+deny { sleep 0; kubectl delete ns web; } &
+deny kd() { local ns=$1; shift; kubectl delete ns "$ns" "$@"; }; kd web --wait
+deny kubectl get ns web || { echo gone; kubectl delete ns web; }
+deny kubectl get ns web && exit 0; kubectl delete ns web
+deny kubectl get ns web || exit 1; kubectl delete ns web
+deny R=$(kubectl get ns web) && echo "$R" || kubectl delete ns web
+deny [ "$(kubectl get ns)" = x ] || kubectl delete ns web
+deny test -f nothing || kubectl delete ns web
+deny if ! kubectl diff -f app.yaml; then kubectl delete -f app.yaml; fi
+deny kubectl get pods | grep Evicted | awk '{print $1}' | xargs kubectl delete pod
+deny kubectl get ns web -o json | jq '.spec.finalizers=[]' | kubectl replace --force -f -
+deny helm status api >/dev/null || helm uninstall api
+ask kubectl get deploy api || kubectl create deploy api --image=api
 
 @ none
 

@@ -215,9 +215,10 @@ func (e *eval) dynamic(w *world, args []kube.Arg) outcome {
 func (e *eval) function(w *world, body *syntax.Stmt, args []kube.Arg, in stdin) outcome {
 	inner := w.clone()
 	inner.params, inner.paramsKnown = literals(args)
+	inner.loops = 0
 	return e.stmt(body, []*world{inner}, in).each(func(after *world) *world {
 		after = after.clone()
-		after.params, after.paramsKnown, after.done = w.params, w.paramsKnown, w.done
+		after.params, after.paramsKnown, after.done, after.loops = w.params, w.paramsKnown, w.done, w.loops
 		return after
 	})
 }
@@ -269,7 +270,7 @@ func plain(args []kube.Arg) string {
 func (e *eval) script(w *world, text string, args []kube.Arg, in stdin) outcome {
 	inner := w.clone()
 	inner.params, inner.paramsKnown = literals(args)
-	inner.funcs, inner.aliases, inner.errexit = nil, nil, false
+	inner.funcs, inner.aliases, inner.errexit, inner.loops = nil, nil, false, 0
 	return e.run(text, []*world{inner}, in).each(w.after)
 }
 
@@ -289,6 +290,16 @@ func (e *eval) builtin(w *world, name string, args []kube.Arg, in stdin) (outcom
 		next := w.clone()
 		next.done = true
 		return either(next), true
+	case "break", "continue":
+		if w.loops == 0 {
+			return either(w), true
+		}
+		next := w.clone()
+		next.jump = breaks
+		if name == "continue" && len(args) == 0 {
+			next.jump = continues
+		}
+		return works(next), true
 	case "cd", "pushd", "popd", "chdir", "z":
 		return e.chdir(w, name, args), true
 	case "set":
@@ -388,7 +399,7 @@ func (e *eval) chdir(w *world, name string, args []kube.Arg) outcome {
 	}
 	if next.cwd != "" {
 		if info, err := os.Stat(next.cwd); err == nil && info.IsDir() {
-			return works(next)
+			return expected(next, w)
 		}
 	}
 	return outcome{ok: []*world{next}, fail: []*world{w}}
@@ -574,7 +585,7 @@ func (e *eval) sudo(w *world, name string, args []kube.Arg, in stdin) outcome {
 	_, short := flags["E"]
 	_, long := flags["preserve-env"]
 	if short || long {
-		inner = w
+		return e.call(w, rest, in).each(w.after)
 	}
 	for len(rest) > 0 && assignment.MatchString(rest[0].Prefix) {
 		key, value, _ := strings.Cut(rest[0].Text, "=")
@@ -663,7 +674,7 @@ func (e *eval) kubectx(w *world, name string, args []kube.Arg) outcome {
 		return either(w)
 	case a.Known && !strings.HasPrefix(a.Text, "-") && !strings.Contains(a.Text, "="):
 		if key, files := e.kubeconfig(w, kube.Command{}); files != nil {
-			return e.useContext(w, key, files, a.Text)
+			return useContext(w, key, a.Text)
 		}
 	}
 	return either(w.onDisk(func(d *disk) { d.lost = true }))
@@ -679,14 +690,25 @@ func (e *eval) program(w *world, name string, args []kube.Arg, in stdin) outcome
 		e.code(name, args, in)
 		return either(w)
 	case contextTools[name]:
+		// Their arguments may run in a context that only they know, as with
+		// "vcluster connect dev -- kubectl get pods".
+		lost := w.onDisk(func(d *disk) { d.lost = true })
+		e.search(lost, args, in)
 		for _, a := range args {
 			if a.Known && contextVerbs[a.Text] {
-				return either(w.onDisk(func(d *disk) { d.lost = true }))
+				return either(lost)
 			}
 		}
+		return either(w)
 	}
 	if !inert[name] {
-		e.search(w, args, in)
+		out := either(w)
+		for _, after := range e.search(w, args, in) {
+			out.add(either(w.after(after)))
+		}
+		if len(out.ok) > 1 {
+			return out
+		}
 	}
 	if !readers[name] {
 		// Any file that the program was given could be different now.
@@ -775,20 +797,22 @@ func (e *eval) code(name string, args []kube.Arg, in stdin) {
 }
 
 // search looks for a command in the arguments of a program that may run them,
-// such as "aws-vault exec prod -- kubectl get pods".
-func (e *eval) search(w *world, args []kube.Arg, in stdin) {
+// such as "aws-vault exec prod -- kubectl get pods". It returns the worlds after
+// that command.
+func (e *eval) search(w *world, args []kube.Arg, in stdin) []*world {
 	was := e.inWrapper
 	e.inWrapper = true
 	defer func() { e.inWrapper = was }()
 	for i, a := range args {
-		if !a.Known {
+		if a.Text == "--" || a.Text == "exec" || a.Text == "run" {
+			e.inWrapper = false // what follows is a command for sure
 			continue
 		}
-		if a.Text == "-c" || a.Text == "--command" || a.Text == "-e" {
-			if i+1 < len(args) && toolNames.MatchString(args[i+1].Text) {
-				e.run(args[i+1].Text, []*world{w}, in)
-				return
-			}
+		if i > 0 && (args[i-1].Text == "-c" || args[i-1].Text == "--command" || args[i-1].Text == "-e") && toolNames.MatchString(a.Text) ||
+			e.isScript(a.Text) {
+			return e.run(a.Text, []*world{w}, in).all()
+		}
+		if !a.Known {
 			continue
 		}
 		name := base(a.Text)
@@ -796,12 +820,23 @@ func (e *eval) search(w *world, args []kube.Arg, in stdin) {
 		_, isWrapper := wrappers[name]
 		_, isAlias := e.opts.Config.Aliases[a.Text]
 		switch {
-		case e.isKubectl(name), isAlias, name == "helm", shells[name], isWrapper && !ambiguous[name], name == "env", name == "xargs", name == "sudo":
-			e.call(w, args[i:], in)
-			return
+		case e.isKubectl(name), isAlias, name == "helm", shells[name], contextTools[name], isWrapper && !ambiguous[name],
+			name == "env", name == "xargs", name == "sudo":
+			return e.call(w, args[i:], in).all()
 		case image == "kubectl" || image == "helm": // a container image
-			e.call(w, append([]kube.Arg{kube.Literal(image)}, args[i+1:]...), in)
-			return
+			return e.call(w, append([]kube.Arg{kube.Literal(image)}, args[i+1:]...), in).all()
 		}
 	}
+	return nil
+}
+
+// isScript tells whether an argument looks like a command line of its own, as in
+// nix-shell --run 'kubectl get pods'.
+func (e *eval) isScript(text string) bool {
+	first, _, ok := strings.Cut(strings.TrimSpace(text), " ")
+	if !ok {
+		return false
+	}
+	_, isAlias := e.opts.Config.Aliases[first]
+	return isAlias || toolNames.MatchString(base(first)) || strings.ContainsAny(text, ";&|\n") && toolNames.MatchString(text)
 }
