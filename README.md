@@ -27,7 +27,7 @@ go install .
 
 `install` adds one entry to `~/.claude/settings.json` and leaves the rest of the file as it is. Use `-settings .claude/settings.json` for a single project. Type `/hooks` in Claude Code to see the entry.
 
-Then tell it [which clusters are production](#configuration), and try it without running anything:
+Then tell it [which clusters are production](#configuration), and try it without running anything. If your shell doesn't find `kubebrake`, add `$(go env GOPATH)/bin` to your `PATH`.
 
 ```bash
 kubebrake check 'kubectl --context my-cluster delete ns web'
@@ -39,6 +39,8 @@ To remove it, run `uninstall` **before** you delete the program. Otherwise Claud
 kubebrake uninstall
 rm "$(go env GOPATH)/bin/kubebrake"
 ```
+
+Your config file stays. Delete `~/.config/kubebrake` too if you don't need it.
 
 ## What it decides
 
