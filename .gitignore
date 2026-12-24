@@ -1,0 +1,18 @@
+# Private notes and plans
+.local/
+
+# Build output
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Secrets and local settings
+.env
+.env.*
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
