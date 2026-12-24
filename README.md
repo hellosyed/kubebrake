@@ -93,7 +93,7 @@ commands:
   kubectl argo rollouts abort: write
 ```
 
-If the file has a mistake, only reads get through without a question. A project can't bring its own config, because then any repository could switch the guard off.
+If the file has a mistake, only reads get through without a question. There is no config file per project.
 
 ## How it works out the cluster
 
@@ -109,6 +109,8 @@ It also follows changes within a command line:
 | `aws eks update-kubeconfig --name main; kubectl delete ns web` | ask |
 | `kubectl --context "$CTX" delete ns web` | ask |
 
+A switch can fail, and after a `;` the next command runs anyway. So from production, `kubectl config use-context kind-dev; kubectl delete ns web` is denied. With `&&` or `--context kind-dev` it is allowed.
+
 ## What it sees through
 
 A real shell parser, [mvdan.cc/sh](https://github.com/mvdan/sh), reads the command. So it finds `kubectl` in:
@@ -122,7 +124,7 @@ Text is left alone: `echo "kubectl delete"`, `grep -r "kubectl delete" .` and co
 
 It asks if it can't tell, for example with `curl ... | sh`, `kubectl $VERB`, or Python code that mentions `kubectl`. On a safe cluster, `kubectl delete pod $POD` asks too, because an unquoted variable can contain more flags. `"$POD"` in quotes doesn't.
 
-The [decisions table](internal/guard/testdata/decisions.txt) lists more than 400 commands with the decision for each.
+The [decisions table](internal/guard/testdata/decisions.txt) lists about 500 commands with the decision for each.
 
 ## Known bypasses
 
@@ -133,6 +135,8 @@ These get past it, and Claude could do any of them by accident:
 - **Other tools of Claude Code.** An MCP server for Kubernetes doesn't go through the shell. Commands that a skill runs while it loads need [another hook](#commands-in-skills).
 - **A renamed or copied `kubectl`,** and aliases or functions from your shell's startup files that aren't in the config.
 - **Its own settings.** Claude can edit the config, the Claude Code settings or a kubeconfig, if you let it.
+- **A project's settings.** A repository's `.claude/settings.json` can [turn off all hooks](https://code.claude.com/docs/en/hooks#disable-or-remove-hooks) once you trust the folder, or set variables such as `KUBECONFIG`.
+- **Commands in quotes** that go to a program kubebrake doesn't know. It checks those that start with `kubectl`, as in `nix-shell --run 'kubectl delete ns web'`, but can't tell a command from a sentence in every case.
 - **GitOps.** A `git push` can delete things in production too.
 
 And it can be wrong about the cluster:
@@ -185,9 +189,9 @@ make lint   # needs golangci-lint
 make fuzz   # random input for 20 seconds
 ```
 
-One test runs the decisions table in a real Bash, with a fake `kubectl` and `helm` that write down how they were called. It then checks that the hook didn't miss a call. The tests use made-up kubeconfig files in a temporary home folder, and never read yours.
+Two tests run the decisions table in a real Bash and a real zsh, with a fake `kubectl` and `helm` that write down how they were called, once with every call working and once with every call failing. They then check that the hook didn't miss a call. The tests use made-up kubeconfig files in a temporary home folder, and never read yours.
 
-The tests call the hook with input in [the documented format](https://code.claude.com/docs/en/hooks#pretooluse-input), and install and remove it in a temporary home folder. On a laptop, a call takes about 6 ms.
+The tests call the hook with input in [the documented format](https://code.claude.com/docs/en/hooks#pretooluse-input), and install and remove it in a temporary home folder. It has not been tried in a live Claude Code session yet, and what its "ask" does in `bypassPermissions` mode is not tested. On a laptop, a call takes about 6 ms.
 
 ## License
 
