@@ -3,7 +3,6 @@ package guard
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,14 +17,13 @@ import (
 	"github.com/hellosyed/kubebrake/internal/config"
 )
 
-// fakeTool stands in for kubectl and helm. It writes down how it was called,
-// and keeps the current context in a file.
+// fakeTool stands in for kubectl and helm. It writes down how it was called, in
+// a file for each process, and keeps the current context in another file.
 const fakeTool = `#!/bin/sh
 {
 	printf '%s\036%s\036%s\036%s' "${0##*/}" "${KUBECONFIG-}" "${HELM_KUBECONTEXT-}" "$(cat "$FAKE_HOME/current")"
 	for a in "$@"; do printf '\036%s' "$a"; done
-	printf '\035'
-} >> "$FAKE_HOME/calls"
+} > "$FAKE_HOME/calls/$$"
 case "$1 $2" in
 "config use-context"|"config use")
 	case "$3" in
@@ -78,6 +76,9 @@ func TestAgainstBash(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(dir, "current"), []byte(r.context), 0o600); err != nil {
 					t.Fatal(err)
 				}
+				if err := os.Mkdir(filepath.Join(dir, "calls"), 0o700); err != nil {
+					t.Fatal(err)
+				}
 				line := Check(r.command, options(dir))
 
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -95,15 +96,19 @@ func TestAgainstBash(t *testing.T) {
 					t.Fatalf("line %d: %s: took too long", r.line, r.command)
 				}
 
-				data, err := os.ReadFile(filepath.Join(dir, "calls"))
-				if err != nil && !errors.Is(err, os.ErrNotExist) {
+				files, err := os.ReadDir(filepath.Join(dir, "calls"))
+				if err != nil {
 					t.Fatal(err)
 				}
 				n := 0
-				for call := range strings.SplitSeq(strings.TrimSuffix(string(data), "\x1d"), "\x1d") {
-					f := strings.Split(call, "\x1e")
+				for _, file := range files {
+					data, err := os.ReadFile(filepath.Join(dir, "calls", file.Name()))
+					if err != nil {
+						t.Fatal(err)
+					}
+					f := strings.Split(string(data), "\x1e")
 					if len(f) < 4 {
-						continue
+						t.Fatalf("line %d: the fake wrote %q", r.line, data)
 					}
 					n++
 					var words []string
