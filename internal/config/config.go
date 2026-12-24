@@ -192,16 +192,10 @@ var ohMyZsh = map[string]string{
 	"kpf": "port-forward", "kcp": "cp",
 }
 
-// Path returns where the config file is, given the user's environment.
+// Path returns where the config file is. No variable but HOME can move it, because
+// a project's settings can set variables too.
 func Path(env map[string]string) string {
-	if p := env["KUBEBRAKE_CONFIG"]; p != "" {
-		return p
-	}
-	dir := env["XDG_CONFIG_HOME"]
-	if dir == "" {
-		dir = filepath.Join(env["HOME"], ".config")
-	}
-	return filepath.Join(dir, "kubebrake", "config.yaml")
+	return filepath.Join(env["HOME"], ".config", "kubebrake", "config.yaml")
 }
 
 // Load reads a config file on top of the defaults. A missing file is fine. A

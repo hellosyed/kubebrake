@@ -92,13 +92,8 @@ func TestLoadErrors(t *testing.T) {
 }
 
 func TestPath(t *testing.T) {
-	for want, env := range map[string]map[string]string{
-		"/h/.config/kubebrake/config.yaml": {"HOME": "/h"},
-		"/x/kubebrake/config.yaml":         {"HOME": "/h", "XDG_CONFIG_HOME": "/x"},
-		"/c.yaml":                          {"HOME": "/h", "XDG_CONFIG_HOME": "/x", "KUBEBRAKE_CONFIG": "/c.yaml"},
-	} {
-		if got := Path(env); got != want {
-			t.Errorf("got %s, want %s", got, want)
-		}
+	env := map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/x"}
+	if got := Path(env); got != "/h/.config/kubebrake/config.yaml" {
+		t.Errorf("got %s", got)
 	}
 }
